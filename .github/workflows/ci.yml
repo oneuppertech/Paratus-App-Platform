@@ -1,0 +1,29 @@
+name: CI
+on: { push: { branches: [main] }, pull_request: {} }
+permissions: { contents: read }
+env:
+  TEST_DATABASE_URL: postgresql://paratus:paratus@localhost:5432/paratus_test
+  E2E_DATABASE_URL: postgresql://paratus:paratus@localhost:5432/paratus_e2e_test
+  DATABASE_URL: postgresql://paratus:paratus@localhost:5432/paratus_test
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { task: [static, integration, e2e] } }
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: paratus, POSTGRES_PASSWORD: paratus, POSTGRES_DB: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run db:generate
+      - if: matrix.task == 'static'
+        run: npm run typecheck && npm test && npm audit --omit=dev --audit-level=high
+      - if: matrix.task == 'integration'
+        run: npm run test:integration
+      - if: matrix.task == 'e2e'
+        run: npx playwright install --with-deps chromium && npm run build && npm run test:e2e

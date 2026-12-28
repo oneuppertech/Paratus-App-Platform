@@ -1,0 +1,9 @@
+node_modules
+.next
+.env
+.env.*
+!.env.example
+storage
+test-results
+.demo-credentials.md
+.git

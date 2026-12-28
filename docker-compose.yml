@@ -1,0 +1,31 @@
+# Local use only. Run `npm run env:init` first to create .env with fresh keys.
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://paratus:local-only@db:5432/paratus
+    REDIS_URL: redis://redis:6379
+    STORAGE_DIR: /app/storage
+    WORKER_INLINE: "false"
+  volumes: [files:/app/storage]
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_USER: paratus, POSTGRES_PASSWORD: local-only, POSTGRES_DB: paratus }
+    volumes: [data:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "paratus"], interval: 3s, retries: 20 }
+  redis:
+    image: redis:7
+  migrate:
+    <<: *app
+    command: sh -c "npm run db:migrate && npm run db:reference"
+    depends_on: { db: { condition: service_healthy } }
+  web:
+    <<: *app
+    ports: ["3000:3000"]
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_started } }
+  worker:
+    <<: *app
+    command: npm run worker
+    depends_on: { migrate: { condition: service_completed_successfully } }
+volumes: { data: {}, files: {} }

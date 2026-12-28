@@ -1,0 +1,54 @@
+@import "tailwindcss";
+@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/cormorant-garamond";
+
+/* The naira sign, drawn from Hanken Grotesk's own N, which the typeface does not include. */
+@font-face { font-family: "Paratus Naira"; src: url("/fonts/naira-400.woff2") format("woff2"); font-weight: 400; unicode-range: U+20A6; }
+@font-face { font-family: "Paratus Naira"; src: url("/fonts/naira-500.woff2") format("woff2"); font-weight: 500; unicode-range: U+20A6; }
+@font-face { font-family: "Paratus Naira"; src: url("/fonts/naira-600.woff2") format("woff2"); font-weight: 600; unicode-range: U+20A6; }
+@font-face { font-family: "Paratus Naira"; src: url("/fonts/naira-700.woff2") format("woff2"); font-weight: 700; unicode-range: U+20A6; }
+
+@theme {
+  --font-sans: "Paratus Naira", "Hanken Grotesk Variable", system-ui, sans-serif;
+  --font-display: "Cormorant Garamond Variable", Georgia, serif;
+  --color-brand: #a40000;
+  --color-brand-dark: #7a0408;
+  --color-brand-soft: #fbeeee;
+  --color-brand-line: #ecc9c9;
+  --color-ink: #1c1a1b;
+  --color-body: #4b4647;
+  --color-muted: #6b6566;
+  --color-line: #e3dede;
+  --color-mist: #f6f4f4;
+  --color-good: #1c6a44;
+  --color-good-soft: #e9f5ee;
+  --color-warn: #85540a;
+  --color-warn-soft: #fdf3df;
+  --color-info: #3b4a63;
+  --color-info-soft: #eef1f6;
+  --shadow-card: 0 1px 2px rgb(28 26 27 / 0.04), 0 8px 24px -12px rgb(28 26 27 / 0.12);
+  --shadow-lift: 0 2px 4px rgb(28 26 27 / 0.05), 0 24px 48px -20px rgb(28 26 27 / 0.22);
+}
+
+@layer base {
+  html { color-scheme: light; scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  body { @apply bg-white font-sans text-body antialiased; }
+  h1, h2, h3, h4 { @apply text-ink text-balance; }
+  a, button, summary { touch-action: manipulation; }
+  button, summary, [role="button"], label:has(input) { cursor: pointer; }
+  :focus-visible { outline: 3px solid color-mix(in srgb, var(--color-brand) 45%, white); outline-offset: 2px; }
+  table { font-variant-numeric: tabular-nums; }
+  input, select, textarea { accent-color: var(--color-brand); }
+  @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
+}
+@layer components {
+  .display { @apply font-display font-semibold tracking-[-0.015em] leading-[1.02]; }
+  .control { @apply block w-full min-h-12 rounded-[10px] border border-[#cfc8c8] bg-white px-3.5 text-base text-ink transition-colors hover:border-[#a89f9f] focus:border-ink focus:outline-none focus:ring-3 focus:ring-ink/10 disabled:bg-mist disabled:text-muted; }
+  .control[aria-invalid="true"] { @apply border-brand; }
+  select.control { @apply appearance-none bg-no-repeat pr-10; background-position: right 0.85rem center; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236b6566' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); }
+  .tnum { font-variant-numeric: tabular-nums; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.rise { animation: rise 0.35s ease-out; }
+@view-transition { navigation: auto; }
+@media print { header, nav, aside, .no-print { display: none !important; } }

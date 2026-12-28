@@ -1,0 +1,13 @@
+node_modules/
+.next/
+storage/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+src/generated/
+.demo-credentials.md
+test-results/
+playwright-report/
+coverage/

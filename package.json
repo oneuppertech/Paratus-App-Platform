@@ -1,0 +1,69 @@
+{
+  "name": "paratus",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "npm run db:generate && next build",
+    "start": "next start",
+    "worker": "tsx src/worker/index.ts",
+    "env:init": "node scripts/init-env.mjs",
+    "db:generate": "prisma generate && node scripts/patch-prisma-types.mjs",
+    "db:migrate": "prisma migrate deploy",
+    "db:reference": "tsx prisma/seed-reference.ts",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:reset": "prisma migrate reset --force && npm run db:seed",
+    "admin:create": "tsx scripts/create-admin.ts",
+    "setup": "npm run env:init && npm run db:generate && npm run db:migrate && npm run db:seed",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:e2e": "playwright test",
+    "docs:openapi": "tsx scripts/generate-openapi.ts",
+    "docs:database": "tsx scripts/generate-database-docs.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/cormorant-garamond": "^6.0.1",
+    "@fontsource-variable/hanken-grotesk": "^6.0.1",
+    "@hookform/resolvers": "^7.0.37",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "@tanstack/react-query": "^5.109.0",
+    "clsx": "^2.1.1",
+    "dotenv": "^18.0.10",
+    "fflate": "^0.8.4",
+    "ioredis": "^6.2.0",
+    "lucide-react": "^1.96.0",
+    "next": "^16.5.3",
+    "pdf-lib": "^1.17.1",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-hook-form": "^7.94.0",
+    "recharts": "^3.11.3",
+    "server-only": "^0.0.1",
+    "tailwind-merge": "^3.7.3",
+    "tsx": "^4.23.16",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "prisma": "^7.10.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "effect": "^3.22.6",
+    "mysql2": "^3.24.7"
+  }
+}

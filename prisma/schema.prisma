@@ -1,0 +1,1452 @@
+// Paratus relational schema. Money is stored as BIGINT kobo. Fields ending `Enc`
+// are AES-256-GCM ciphertext; fields ending `Hash` are keyed HMACs or token digests.
+// Table-by-table notes, sensitivity and retention classes: docs/DATABASE.md
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserKind {
+  CUSTOMER
+  STAFF
+}
+
+enum UserStatus {
+  ACTIVE
+  LOCKED
+  DISABLED
+}
+
+enum OnboardingStage {
+  PERSONAL_INFORMATION
+  BVN_VERIFICATION
+  NIN_VERIFICATION
+  PHONE_VERIFICATION
+  EMAIL_VERIFICATION
+  ACCOUNT_SECURITY
+  ADDRESS
+  EMPLOYMENT
+  INCOME
+  EXISTING_LOANS
+  BANK_DETAILS
+  NEXT_OF_KIN
+  DOCUMENTS
+  REVIEW
+  COMPLETED
+}
+
+enum KycStatus {
+  NOT_STARTED
+  PENDING
+  VERIFIED
+  PARTIALLY_VERIFIED
+  FAILED
+  UNDER_REVIEW
+  ESCALATED
+  RESTRICTED
+  CLOSED
+}
+
+enum AccountStatus {
+  ACTIVE
+  ON_HOLD
+  RESTRICTED
+  CLOSED
+}
+
+enum VerificationKind {
+  BVN
+  NIN
+}
+
+enum VerificationOutcome {
+  MATCH
+  MISMATCH
+  NOT_FOUND
+  DUPLICATE
+  SUSPECTED_FRAUD
+  PROVIDER_TIMEOUT
+  PROVIDER_UNAVAILABLE
+  PROVIDER_ERROR
+}
+
+enum ApplicationStatus {
+  DRAFT
+  SUBMITTED
+  CREDIT_ASSESSMENT
+  MANUAL_REVIEW
+  INFORMATION_REQUIRED
+  APPROVED
+  OFFER_ISSUED
+  OFFER_ACCEPTED
+  OFFER_DECLINED
+  EXPIRED
+  DECLINED
+  CANCELLED
+  DISBURSEMENT_PENDING
+  DISBURSEMENT_FAILED
+  DISBURSED
+  CLOSED
+}
+
+enum OfferStatus {
+  ISSUED
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  SUPERSEDED
+}
+
+enum LoanStatus {
+  PENDING_DISBURSEMENT
+  ACTIVE
+  OVERDUE
+  RESTRUCTURED
+  SETTLED
+  CLOSED
+  WRITTEN_OFF
+  CANCELLED
+}
+
+enum InstalmentStatus {
+  UPCOMING
+  DUE_TODAY
+  PAID
+  PARTIALLY_PAID
+  OVERDUE
+  RESTRUCTURED
+  SETTLED
+  WRITTEN_OFF
+}
+
+enum DisbursementStatus {
+  PENDING
+  QUEUED
+  PROCESSING
+  SUCCESSFUL
+  FAILED
+  REVERSED
+  REQUIRES_RECONCILIATION
+}
+
+enum PaymentStatus {
+  INITIATED
+  PENDING
+  SUCCESSFUL
+  FAILED
+  REVERSED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum VersionStatus {
+  DRAFT
+  PENDING_APPROVAL
+  ACTIVE
+  RETIRED
+  REJECTED
+}
+
+// ───────────── Identity & access ─────────────
+
+model User {
+  id            String          @id @default(uuid())
+  kind          UserKind
+  email         String          @unique
+  fullName      String          @map("full_name")
+  passwordHash  String          @map("password_hash")
+  status        UserStatus      @default(ACTIVE)
+  failedLogins  Int             @default(0) @map("failed_logins")
+  lockedUntil   DateTime?       @map("locked_until")
+  totpSecretEnc String?         @map("totp_secret_enc")
+  totpLastStep  Int             @default(0) @map("totp_last_step")
+  mfaEnabled    Boolean         @default(false) @map("mfa_enabled")
+  lastLoginAt   DateTime?       @map("last_login_at")
+  notifyPrefs   Json            @default("{}") @map("notify_prefs")
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+  sessions      Session[]
+  roles         UserRole[]
+  customer      Customer?
+  devices       TrustedDevice[]
+
+  @@map("users")
+}
+
+model Session {
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique @map("token_hash")
+  userId     String    @map("user_id")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mfaPassed  Boolean   @default(false) @map("mfa_passed")
+  ip         String?
+  userAgent  String?   @map("user_agent")
+  deviceId   String?   @map("device_id")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model TrustedDevice {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId    String   @map("device_id")
+  userAgent   String?  @map("user_agent")
+  firstSeenAt DateTime @default(now()) @map("first_seen_at")
+  lastSeenAt  DateTime @default(now()) @map("last_seen_at")
+
+  @@unique([userId, deviceId])
+  @@map("trusted_devices")
+}
+
+model AuthToken {
+  id         String    @id @default(uuid())
+  type       String
+  tokenHash  String    @unique @map("token_hash")
+  userId     String?   @map("user_id")
+  customerId String?   @map("customer_id")
+  expiresAt  DateTime  @map("expires_at")
+  usedAt     DateTime? @map("used_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([customerId, type])
+  @@map("auth_tokens")
+}
+
+model Role {
+  id          String              @id @default(uuid())
+  key         String              @unique
+  name        String
+  permissions RolePermission[]
+  users       UserRole[]
+  authorities ApprovalAuthority[]
+
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId     String @map("role_id")
+  role       Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission String
+
+  @@id([roleId, permission])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleId String @map("role_id")
+  role   Role   @relation(fields: [roleId], references: [id])
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+/// Delegation matrix. A null limit means "not yet confirmed by management" and blocks approval.
+model ApprovalAuthority {
+  id            String   @id @default(uuid())
+  roleId        String   @unique @map("role_id")
+  role          Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  maxAmountKobo BigInt?  @map("max_amount_kobo")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("approval_authorities")
+}
+
+// ───────────── Customer & KYC ─────────────
+
+model Customer {
+  id                      String                 @id @default(uuid())
+  reference               String                 @unique
+  userId                  String?                @unique @map("user_id")
+  user                    User?                  @relation(fields: [userId], references: [id])
+  firstName               String                 @map("first_name")
+  middleName              String                 @map("middle_name")
+  lastName                String                 @map("last_name")
+  dateOfBirth             DateTime               @map("date_of_birth") @db.Date
+  phone                   String
+  email                   String?
+  bvnEnc                  String?                @map("bvn_enc")
+  bvnHash                 String?                @map("bvn_hash")
+  bvnLast4                String?                @map("bvn_last4")
+  verifiedBvnHash         String?                @unique @map("verified_bvn_hash")
+  ninEnc                  String?                @map("nin_enc")
+  ninHash                 String?                @map("nin_hash")
+  ninLast4                String?                @map("nin_last4")
+  verifiedNinHash         String?                @unique @map("verified_nin_hash")
+  registeredPhoneEnc      String?                @map("registered_phone_enc")
+  registeredPhoneLast4    String?                @map("registered_phone_last4")
+  phoneVerificationStatus String                 @default("PENDING") @map("phone_verification_status")
+  phoneVerifiedAt         DateTime?              @map("phone_verified_at")
+  emailVerifiedAt         DateTime?              @map("email_verified_at")
+  onboardingStage         OnboardingStage        @default(PERSONAL_INFORMATION) @map("onboarding_stage")
+  onboardingCompletedAt   DateTime?              @map("onboarding_completed_at")
+  kycStatus               KycStatus              @default(NOT_STARTED) @map("kyc_status")
+  accountStatus           AccountStatus          @default(ACTIVE) @map("account_status")
+  gender                  String?
+  nationality             String?
+  maritalStatus           String?                @map("marital_status")
+  stateOfOrigin           String?                @map("state_of_origin")
+  residentialStatus       String?                @map("residential_status")
+  registrationIp          String?                @map("registration_ip")
+  deviceId                String?                @map("device_id")
+  calculationId           String?                @map("calculation_id")
+  isDemo                  Boolean                @default(false) @map("is_demo")
+  createdAt               DateTime               @default(now()) @map("created_at")
+  updatedAt               DateTime               @updatedAt @map("updated_at")
+  onboardingSessions      OnboardingSession[]
+  addresses               CustomerAddress[]
+  verifications           IdentityVerification[]
+  screenings              Screening[]
+  cases                   ComplianceCase[]
+  consents                Consent[]
+  alerts                  RiskAlert[]
+  employments             Employment[]
+  incomes                 IncomeRecord[]
+  statements              StatementImport[]
+  bankAccounts            BankAccount[]
+  mandates                PaymentMandate[]
+  nextOfKin               NextOfKin[]
+  obligations             ExternalObligation[]
+  bureauReports           BureauReport[]
+  applications            LoanApplication[]
+  loans                   Loan[]
+  payments                Payment[]
+  virtualAccounts         VirtualAccount[]
+  documents               Document[]
+  notifications           Notification[]
+  tickets                 SupportTicket[]
+  complaints              Complaint[]
+  dataRequests            DataRequest[]
+  otps                    OtpSession[]
+
+  @@index([bvnHash])
+  @@index([ninHash])
+  @@index([phone])
+  @@index([email])
+  @@index([lastName, firstName])
+  @@index([onboardingStage])
+  @@index([kycStatus])
+  @@index([deviceId])
+  @@map("customers")
+}
+
+model OnboardingSession {
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique @map("token_hash")
+  customerId String    @map("customer_id")
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  ip         String?
+  userAgent  String?   @map("user_agent")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+
+  @@index([customerId])
+  @@map("onboarding_sessions")
+}
+
+model OtpSession {
+  id               String    @id @default(uuid())
+  customerId       String    @map("customer_id")
+  customer         Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  codeHash         String    @map("code_hash")
+  destinationLast4 String    @map("destination_last4")
+  provider         String
+  providerRef      String?   @map("provider_ref")
+  status           String    @default("PENDING")
+  attempts         Int       @default(0)
+  maxAttempts      Int       @map("max_attempts")
+  expiresAt        DateTime  @map("expires_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  verifiedAt       DateTime? @map("verified_at")
+
+  @@index([customerId, createdAt])
+  @@map("otp_sessions")
+}
+
+model CustomerAddress {
+  id                 String   @id @default(uuid())
+  customerId         String   @map("customer_id")
+  customer           Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  line1              String
+  city               String
+  lga                String
+  state              String
+  postalCode         String?  @map("postal_code")
+  monthsAtAddress    Int?     @map("months_at_address")
+  verificationStatus String   @default("PENDING") @map("verification_status")
+  verificationRef    String?  @map("verification_ref")
+  current            Boolean  @default(true)
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@index([customerId])
+  @@index([state])
+  @@map("customer_addresses")
+}
+
+/// One row per attempt. Only the outcome, score and references are kept, not the raw identity response.
+model IdentityVerification {
+  id                 String              @id @default(uuid())
+  customerId         String              @map("customer_id")
+  customer           Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  kind               VerificationKind
+  provider           String
+  providerRef        String?             @map("provider_ref")
+  outcome            VerificationOutcome
+  matchScore         Int?                @map("match_score")
+  fieldResults       Json?               @map("field_results")
+  manualReviewStatus String?             @map("manual_review_status")
+  createdAt          DateTime            @default(now()) @map("created_at")
+
+  @@index([customerId, kind, createdAt])
+  @@index([outcome])
+  @@map("identity_verifications")
+}
+
+model Screening {
+  id           String    @id @default(uuid())
+  customerId   String    @map("customer_id")
+  customer     Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  kind         String
+  provider     String
+  providerRef  String?   @map("provider_ref")
+  result       String
+  disposition  String?
+  reviewedById String?   @map("reviewed_by_id")
+  reviewedAt   DateTime? @map("reviewed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([customerId, kind])
+  @@index([result])
+  @@map("screenings")
+}
+
+model ComplianceCase {
+  id                 String     @id @default(uuid())
+  reference          String     @unique
+  customerId         String     @map("customer_id")
+  customer           Customer   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type               String
+  status             String     @default("OPEN")
+  priority           String     @default("NORMAL")
+  summary            String
+  assignedToId       String?    @map("assigned_to_id")
+  regulatoryDecision String?    @map("regulatory_decision")
+  createdAt          DateTime   @default(now()) @map("created_at")
+  closedAt           DateTime?  @map("closed_at")
+  notes              CaseNote[]
+
+  @@index([status, type])
+  @@index([customerId])
+  @@map("compliance_cases")
+}
+
+model CaseNote {
+  id         String         @id @default(uuid())
+  caseId     String         @map("case_id")
+  case       ComplianceCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  authorId   String?        @map("author_id")
+  authorName String         @map("author_name")
+  action     String
+  body       String
+  createdAt  DateTime       @default(now()) @map("created_at")
+
+  @@index([caseId])
+  @@map("case_notes")
+}
+
+model ConsentVersion {
+  id            String   @id @default(uuid())
+  type          String
+  version       String
+  title         String
+  body          String
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+
+  @@unique([type, version])
+  @@map("consent_versions")
+}
+
+model Consent {
+  id          String    @id @default(uuid())
+  customerId  String    @map("customer_id")
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type        String
+  version     String
+  granted     Boolean
+  ip          String?
+  userAgent   String?   @map("user_agent")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  withdrawnAt DateTime? @map("withdrawn_at")
+
+  @@index([customerId, type])
+  @@map("consents")
+}
+
+model RiskAlert {
+  id           String    @id @default(uuid())
+  customerId   String    @map("customer_id")
+  customer     Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  rule         String
+  severity     String
+  weight       Int
+  detail       Json
+  status       String    @default("OPEN")
+  resolution   String?
+  resolvedById String?   @map("resolved_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  resolvedAt   DateTime? @map("resolved_at")
+
+  @@index([status, severity])
+  @@index([customerId, rule])
+  @@map("risk_alerts")
+}
+
+// ───────────── Employment, income, bank ─────────────
+
+model Employer {
+  id          String       @id @default(uuid())
+  name        String       @unique
+  state       String?
+  sector      String?
+  approved    Boolean      @default(false)
+  employments Employment[]
+
+  @@map("employers")
+}
+
+model Employment {
+  id                 String    @id @default(uuid())
+  customerId         String    @map("customer_id")
+  customer           Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  employerId         String?   @map("employer_id")
+  employer           Employer? @relation(fields: [employerId], references: [id])
+  employerName       String    @map("employer_name")
+  employerAddress    String?   @map("employer_address")
+  employerState      String?   @map("employer_state")
+  employerPhone      String?   @map("employer_phone")
+  employerEmail      String?   @map("employer_email")
+  status             String
+  type               String
+  jobTitle           String    @map("job_title")
+  department         String?
+  staffId            String?   @map("staff_id")
+  startDate          DateTime  @map("start_date") @db.Date
+  payFrequency       String    @map("pay_frequency")
+  salaryDay          Int       @map("salary_day")
+  nextSalaryDate     DateTime  @map("next_salary_date") @db.Date
+  verificationStatus String    @default("PENDING") @map("verification_status")
+  verificationMethod String?   @map("verification_method")
+  current            Boolean   @default(true)
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  @@index([customerId, current])
+  @@index([employerName])
+  @@map("employments")
+}
+
+model IncomeRecord {
+  id             String   @id @default(uuid())
+  customerId     String   @map("customer_id")
+  customer       Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  kind           String
+  source         String?
+  declaredKobo   BigInt   @map("declared_kobo")
+  verifiedKobo   BigInt?  @map("verified_kobo")
+  classification String   @default("CUSTOMER_DECLARED")
+  evidence       String?
+  current        Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([customerId, current])
+  @@map("income_records")
+}
+
+model StatementImport {
+  id           String            @id @default(uuid())
+  customerId   String            @map("customer_id")
+  customer     Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  source       String
+  status       String
+  documentId   String?           @map("document_id")
+  providerRef  String?           @map("provider_ref")
+  periodFrom   DateTime?         @map("period_from") @db.Date
+  periodTo     DateTime?         @map("period_to") @db.Date
+  analysis     Json?
+  createdAt    DateTime          @default(now()) @map("created_at")
+  transactions BankTransaction[]
+
+  @@index([customerId, createdAt])
+  @@map("statement_imports")
+}
+
+model BankTransaction {
+  id          String          @id @default(uuid())
+  statementId String          @map("statement_id")
+  statement   StatementImport @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  date        DateTime        @db.Date
+  description String
+  amountKobo  BigInt          @map("amount_kobo")
+  balanceKobo BigInt?         @map("balance_kobo")
+  category    String
+
+  @@index([statementId, date])
+  @@map("bank_transactions")
+}
+
+model Bank {
+  code     String        @id
+  name     String        @unique
+  active   Boolean       @default(true)
+  accounts BankAccount[]
+
+  @@map("banks")
+}
+
+model BankAccount {
+  id               String            @id @default(uuid())
+  customerId       String            @map("customer_id")
+  customer         Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  bankCode         String            @map("bank_code")
+  bank             Bank              @relation(fields: [bankCode], references: [code])
+  accountNumberEnc String            @map("account_number_enc")
+  accountHash      String            @map("account_hash")
+  last4            String
+  accountName      String            @map("account_name")
+  accountType      String            @map("account_type")
+  isSalary         Boolean           @default(false) @map("is_salary")
+  isDisbursement   Boolean           @default(false) @map("is_disbursement")
+  isRepayment      Boolean           @default(false) @map("is_repayment")
+  status           String
+  provider         String
+  providerRef      String?           @map("provider_ref")
+  createdAt        DateTime          @default(now()) @map("created_at")
+  disbursements    Disbursement[]
+  applications     LoanApplication[]
+
+  @@index([customerId])
+  @@index([accountHash])
+  @@map("bank_accounts")
+}
+
+model PaymentMandate {
+  id            String    @id @default(uuid())
+  customerId    String    @map("customer_id")
+  customer      Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  loanId        String    @map("loan_id")
+  loan          Loan      @relation(fields: [loanId], references: [id])
+  provider      String
+  providerRef   String    @map("provider_ref")
+  maxAmountKobo BigInt    @map("max_amount_kobo")
+  status        String
+  createdAt     DateTime  @default(now()) @map("created_at")
+  cancelledAt   DateTime? @map("cancelled_at")
+
+  @@index([loanId])
+  @@map("payment_mandates")
+}
+
+model NextOfKin {
+  id           String   @id @default(uuid())
+  customerId   String   @map("customer_id")
+  customer     Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  firstName    String   @map("first_name")
+  lastName     String   @map("last_name")
+  relationship String
+  phone        String
+  email        String?
+  address      String?
+  current      Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([customerId])
+  @@map("next_of_kin")
+}
+
+model Guarantor {
+  id            String          @id @default(uuid())
+  applicationId String          @map("application_id")
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fullName      String          @map("full_name")
+  phone         String
+  email         String
+  relationship  String
+  tokenHash     String          @unique @map("token_hash")
+  status        String          @default("INVITED")
+  expiresAt     DateTime        @map("expires_at")
+  respondedAt   DateTime?       @map("responded_at")
+  acceptance    Json?
+  createdAt     DateTime        @default(now()) @map("created_at")
+
+  @@index([applicationId])
+  @@map("guarantors")
+}
+
+// ───────────── Credit bureau & obligations ─────────────
+
+model ExternalObligation {
+  id                String    @id @default(uuid())
+  customerId        String    @map("customer_id")
+  customer          Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  lenderName        String    @map("lender_name")
+  loanType          String    @map("loan_type")
+  originalKobo      BigInt?   @map("original_kobo")
+  outstandingKobo   BigInt    @map("outstanding_kobo")
+  repaymentKobo     BigInt    @map("repayment_kobo")
+  frequency         String    @default("MONTHLY")
+  nextRepaymentDate DateTime? @map("next_repayment_date") @db.Date
+  maturityDate      DateTime? @map("maturity_date") @db.Date
+  status            String
+  current           Boolean   @default(true)
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@index([customerId, current])
+  @@map("external_obligations")
+}
+
+model BureauReport {
+  id           String           @id @default(uuid())
+  customerId   String           @map("customer_id")
+  customer     Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  provider     String
+  providerRef  String           @map("provider_ref")
+  consentId    String           @map("consent_id")
+  score        Int?
+  overdueCount Int              @map("overdue_count")
+  defaultCount Int              @map("default_count")
+  enquiries90d Int
+  payloadEnc   String           @map("payload_enc")
+  createdAt    DateTime         @default(now()) @map("created_at")
+  expiresAt    DateTime         @map("expires_at")
+  facilities   CreditFacility[]
+
+  @@index([customerId, createdAt])
+  @@map("bureau_reports")
+}
+
+model CreditFacility {
+  id              String       @id @default(uuid())
+  reportId        String       @map("report_id")
+  report          BureauReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  lenderName      String       @map("lender_name")
+  loanType        String       @map("loan_type")
+  outstandingKobo BigInt       @map("outstanding_kobo")
+  repaymentKobo   BigInt       @map("repayment_kobo")
+  status          String
+  daysPastDue     Int          @default(0) @map("days_past_due")
+  openedAt        DateTime?    @map("opened_at") @db.Date
+  maturityDate    DateTime?    @map("maturity_date") @db.Date
+
+  @@index([reportId])
+  @@map("credit_facilities")
+}
+
+// ───────────── Products, policy, applications ─────────────
+
+model LoanProduct {
+  id           String               @id @default(uuid())
+  code         String               @unique
+  name         String
+  description  String
+  active       Boolean              @default(true)
+  sortOrder    Int                  @default(0) @map("sort_order")
+  versions     LoanProductVersion[]
+  applications LoanApplication[]
+
+  @@map("loan_products")
+}
+
+/// Immutable once ACTIVE. Applications, offers and loans pin the version they were priced on.
+model LoanProductVersion {
+  id           String            @id @default(uuid())
+  productId    String            @map("product_id")
+  product      LoanProduct       @relation(fields: [productId], references: [id])
+  version      Int
+  status       VersionStatus
+  config       Json
+  createdById  String?           @map("created_by_id")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  activatedAt  DateTime?         @map("activated_at")
+  applications LoanApplication[]
+  loans        Loan[]
+
+  @@unique([productId, version])
+  @@map("loan_product_versions")
+}
+
+model CreditPolicyVersion {
+  id          String        @id @default(uuid())
+  version     Int           @unique
+  status      VersionStatus
+  config      Json
+  createdById String?       @map("created_by_id")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  activatedAt DateTime?     @map("activated_at")
+
+  @@map("credit_policy_versions")
+}
+
+/// Anonymous calculator runs. Holds no identity data.
+model EligibilityCalculation {
+  id          String   @id @default(uuid())
+  productCode String   @map("product_code")
+  status      String
+  input       Json
+  result      Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("eligibility_calculations")
+}
+
+model LoanApplication {
+  id                     String                     @id @default(uuid())
+  reference              String                     @unique
+  customerId             String                     @map("customer_id")
+  customer               Customer                   @relation(fields: [customerId], references: [id])
+  productId              String                     @map("product_id")
+  product                LoanProduct                @relation(fields: [productId], references: [id])
+  productVersionId       String                     @map("product_version_id")
+  productVersion         LoanProductVersion         @relation(fields: [productVersionId], references: [id])
+  requestedKobo          BigInt                     @map("requested_kobo")
+  termKey                String                     @map("term_key")
+  purpose                String
+  preferredRepaymentDate DateTime?                  @map("preferred_repayment_date") @db.Date
+  disbursementAccountId  String?                    @map("disbursement_account_id")
+  disbursementAccount    BankAccount?               @relation(fields: [disbursementAccountId], references: [id])
+  status                 ApplicationStatus          @default(DRAFT)
+  declarationAt          DateTime?                  @map("declaration_at")
+  informationRequest     String?                    @map("information_request")
+  assignedToId           String?                    @map("assigned_to_id")
+  submittedAt            DateTime?                  @map("submitted_at")
+  createdAt              DateTime                   @default(now()) @map("created_at")
+  updatedAt              DateTime                   @updatedAt @map("updated_at")
+  history                ApplicationStatusHistory[]
+  assessments            CreditAssessment[]
+  decisions              CreditDecision[]
+  offers                 LoanOffer[]
+  guarantors             Guarantor[]
+  loan                   Loan?
+
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+  @@index([productId])
+  @@map("loan_applications")
+}
+
+model ApplicationStatusHistory {
+  id            String             @id @default(uuid())
+  applicationId String             @map("application_id")
+  application   LoanApplication    @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fromStatus    ApplicationStatus? @map("from_status")
+  toStatus      ApplicationStatus  @map("to_status")
+  actorId       String?            @map("actor_id")
+  actorLabel    String             @map("actor_label")
+  reason        String?
+  createdAt     DateTime           @default(now()) @map("created_at")
+
+  @@index([applicationId, createdAt])
+  @@map("application_status_history")
+}
+
+model CreditAssessment {
+  id                    String          @id @default(uuid())
+  applicationId         String          @map("application_id")
+  application           LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  engineVersion         String          @map("engine_version")
+  policyVersion         Int             @map("policy_version")
+  verifiedSalaryKobo    BigInt          @map("verified_salary_kobo")
+  eligibleIncomeKobo    BigInt          @map("eligible_income_kobo")
+  externalDebtKobo      BigInt          @map("external_debt_kobo")
+  internalDebtKobo      BigInt          @map("internal_debt_kobo")
+  maxDebtKobo           BigInt          @map("max_debt_kobo")
+  proposedRepaymentKobo BigInt          @map("proposed_repayment_kobo")
+  currentDtiBps         Int             @map("current_dti_bps")
+  projectedDtiBps       Int             @map("projected_dti_bps")
+  maxEligibleKobo       BigInt          @map("max_eligible_kobo")
+  recommendedKobo       BigInt          @map("recommended_kobo")
+  bureauScore           Int?            @map("bureau_score")
+  score                 Int
+  scoreBreakdown        Json            @map("score_breakdown")
+  rules                 Json
+  reconciliation        Json
+  reconciliationStatus  String          @map("reconciliation_status")
+  outcome               String
+  reasonCodes           String[]        @map("reason_codes")
+  createdAt             DateTime        @default(now()) @map("created_at")
+
+  @@index([applicationId, createdAt])
+  @@map("credit_assessments")
+}
+
+model CreditDecision {
+  id            String          @id @default(uuid())
+  applicationId String          @map("application_id")
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  assessmentId  String?         @map("assessment_id")
+  automated     Boolean
+  outcome       String
+  reasonCode    String          @map("reason_code")
+  note          String?
+  amountKobo    BigInt?         @map("amount_kobo")
+  decidedById   String?         @map("decided_by_id")
+  decidedByName String          @map("decided_by_name")
+  createdAt     DateTime        @default(now()) @map("created_at")
+
+  @@index([applicationId, createdAt])
+  @@map("credit_decisions")
+}
+
+model LoanOffer {
+  id                  String          @id @default(uuid())
+  applicationId       String          @map("application_id")
+  application         LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  version             Int
+  status              OfferStatus     @default(ISSUED)
+  principalKobo       BigInt          @map("principal_kobo")
+  interestKobo        BigInt          @map("interest_kobo")
+  feesKobo            BigInt          @map("fees_kobo")
+  totalRepayableKobo  BigInt          @map("total_repayable_kobo")
+  netDisbursementKobo BigInt          @map("net_disbursement_kobo")
+  termKey             String          @map("term_key")
+  aprBps              Int?            @map("apr_bps")
+  fees                Json
+  schedule            Json
+  expiresAt           DateTime        @map("expires_at")
+  respondedAt         DateTime?       @map("responded_at")
+  acceptance          Json?
+  createdAt           DateTime        @default(now()) @map("created_at")
+  agreement           LoanAgreement?
+
+  @@unique([applicationId, version])
+  @@map("loan_offers")
+}
+
+model LoanAgreement {
+  id              String    @id @default(uuid())
+  reference       String    @unique
+  offerId         String    @unique @map("offer_id")
+  offer           LoanOffer @relation(fields: [offerId], references: [id])
+  templateVersion String    @map("template_version")
+  documentId      String    @map("document_id")
+  sha256          String
+  acceptedAt      DateTime  @map("accepted_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@map("loan_agreements")
+}
+
+// ───────────── Loan servicing & payments ─────────────
+
+model Loan {
+  id                       String             @id @default(uuid())
+  reference                String             @unique
+  applicationId            String             @unique @map("application_id")
+  application              LoanApplication    @relation(fields: [applicationId], references: [id])
+  customerId               String             @map("customer_id")
+  customer                 Customer           @relation(fields: [customerId], references: [id])
+  productVersionId         String             @map("product_version_id")
+  productVersion           LoanProductVersion @relation(fields: [productVersionId], references: [id])
+  status                   LoanStatus         @default(PENDING_DISBURSEMENT)
+  principalKobo            BigInt             @map("principal_kobo")
+  outstandingPrincipalKobo BigInt             @default(0) @map("outstanding_principal_kobo")
+  outstandingInterestKobo  BigInt             @default(0) @map("outstanding_interest_kobo")
+  outstandingFeesKobo      BigInt             @default(0) @map("outstanding_fees_kobo")
+  creditBalanceKobo        BigInt             @default(0) @map("credit_balance_kobo")
+  startDate                DateTime?          @map("start_date") @db.Date
+  maturityDate             DateTime?          @map("maturity_date") @db.Date
+  daysPastDue              Int                @default(0) @map("days_past_due")
+  disbursedAt              DateTime?          @map("disbursed_at")
+  settledAt                DateTime?          @map("settled_at")
+  closedAt                 DateTime?          @map("closed_at")
+  createdAt                DateTime           @default(now()) @map("created_at")
+  updatedAt                DateTime           @updatedAt @map("updated_at")
+  instalments              Instalment[]
+  disbursements            Disbursement[]
+  payments                 Payment[]
+  transactions             LoanTransaction[]
+  mandates                 PaymentMandate[]
+  collectionCase           CollectionCase?
+
+  @@index([customerId])
+  @@index([status, daysPastDue])
+  @@map("loans")
+}
+
+model Instalment {
+  id                String           @id @default(uuid())
+  loanId            String           @map("loan_id")
+  loan              Loan             @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  number            Int
+  periodStart       DateTime         @map("period_start") @db.Date
+  dueDate           DateTime         @map("due_date") @db.Date
+  principalKobo     BigInt           @map("principal_kobo")
+  interestKobo      BigInt           @map("interest_kobo")
+  feesKobo          BigInt           @map("fees_kobo")
+  principalPaidKobo BigInt           @default(0) @map("principal_paid_kobo")
+  interestPaidKobo  BigInt           @default(0) @map("interest_paid_kobo")
+  feesPaidKobo      BigInt           @default(0) @map("fees_paid_kobo")
+  status            InstalmentStatus @default(UPCOMING)
+  paidAt            DateTime?        @map("paid_at")
+  superseded        Boolean          @default(false)
+
+  @@index([loanId, superseded, number])
+  @@index([dueDate, status])
+  @@map("instalments")
+}
+
+/// Append-only statement lines. Signed: positive increases what the customer owes.
+model LoanTransaction {
+  id          String   @id @default(uuid())
+  loanId      String   @map("loan_id")
+  loan        Loan     @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  type        String
+  amountKobo  BigInt   @map("amount_kobo")
+  description String
+  paymentId   String?  @map("payment_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([loanId, createdAt])
+  @@map("loan_transactions")
+}
+
+model Disbursement {
+  id             String             @id @default(uuid())
+  loanId         String             @map("loan_id")
+  loan           Loan               @relation(fields: [loanId], references: [id])
+  attempt        Int
+  idempotencyKey String             @unique @map("idempotency_key")
+  status         DisbursementStatus @default(PENDING)
+  amountKobo     BigInt             @map("amount_kobo")
+  bankAccountId  String             @map("bank_account_id")
+  bankAccount    BankAccount        @relation(fields: [bankAccountId], references: [id])
+  provider       String?
+  providerRef    String?            @unique @map("provider_ref")
+  failureReason  String?            @map("failure_reason")
+  releasedById   String?            @map("released_by_id")
+  submittedAt    DateTime?          @map("submitted_at")
+  completedAt    DateTime?          @map("completed_at")
+  createdAt      DateTime           @default(now()) @map("created_at")
+
+  @@unique([loanId, attempt])
+  @@index([status])
+  @@map("disbursements")
+}
+
+model Payment {
+  id             String              @id @default(uuid())
+  reference      String              @unique
+  loanId         String              @map("loan_id")
+  loan           Loan                @relation(fields: [loanId], references: [id])
+  customerId     String              @map("customer_id")
+  customer       Customer            @relation(fields: [customerId], references: [id])
+  amountKobo     BigInt              @map("amount_kobo")
+  method         String
+  purpose        String              @default("REPAYMENT")
+  status         PaymentStatus       @default(INITIATED)
+  provider       String?
+  providerRef    String?             @unique @map("provider_ref")
+  idempotencyKey String              @unique @map("idempotency_key")
+  checkoutUrl    String?             @map("checkout_url")
+  confirmedAt    DateTime?           @map("confirmed_at")
+  reversedAt     DateTime?           @map("reversed_at")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  allocations    PaymentAllocation[]
+
+  @@index([loanId, createdAt])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model PaymentAllocation {
+  id           String  @id @default(uuid())
+  paymentId    String  @map("payment_id")
+  payment      Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  instalmentId String? @map("instalment_id")
+  component    String
+  amountKobo   BigInt  @map("amount_kobo")
+
+  @@index([paymentId])
+  @@map("payment_allocations")
+}
+
+model ProviderEvent {
+  id          String    @id @default(uuid())
+  provider    String
+  eventId     String    @map("event_id")
+  type        String
+  payload     Json
+  processedAt DateTime? @map("processed_at")
+  error       String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@unique([provider, eventId])
+  @@map("provider_events")
+}
+
+model VirtualAccount {
+  id            String   @id @default(uuid())
+  customerId    String   @map("customer_id")
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  bankName      String   @map("bank_name")
+  accountNumber String   @unique @map("account_number")
+  accountName   String   @map("account_name")
+  provider      String
+  providerRef   String   @map("provider_ref")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([customerId])
+  @@map("virtual_accounts")
+}
+
+model ReconciliationItem {
+  id             String    @id @default(uuid())
+  entity         String
+  entityId       String    @map("entity_id")
+  reference      String
+  internalStatus String    @map("internal_status")
+  providerStatus String?   @map("provider_status")
+  result         String
+  note           String?
+  resolvedById   String?   @map("resolved_by_id")
+  resolvedAt     DateTime? @map("resolved_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([result, resolvedAt])
+  @@map("reconciliation_items")
+}
+
+// ───────────── Collections, support, complaints ─────────────
+
+model CollectionCase {
+  id             String            @id @default(uuid())
+  loanId         String            @unique @map("loan_id")
+  loan           Loan              @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  status         String            @default("OPEN")
+  assignedToId   String?           @map("assigned_to_id")
+  assignedToName String?           @map("assigned_to_name")
+  disputeStatus  String            @default("NONE") @map("dispute_status")
+  hardshipStatus String            @default("NONE") @map("hardship_status")
+  lastContactAt  DateTime?         @map("last_contact_at")
+  nextAction     String?           @map("next_action")
+  nextActionAt   DateTime?         @map("next_action_at")
+  openedAt       DateTime          @default(now()) @map("opened_at")
+  closedAt       DateTime?         @map("closed_at")
+  events         CollectionEvent[]
+
+  @@map("collection_cases")
+}
+
+model CollectionEvent {
+  id           String         @id @default(uuid())
+  caseId       String         @map("case_id")
+  case         CollectionCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  type         String
+  body         String
+  promisedKobo BigInt?        @map("promised_kobo")
+  promisedFor  DateTime?      @map("promised_for") @db.Date
+  authorName   String         @map("author_name")
+  createdAt    DateTime       @default(now()) @map("created_at")
+
+  @@index([caseId, createdAt])
+  @@map("collection_events")
+}
+
+model SupportTicket {
+  id         String    @id @default(uuid())
+  reference  String    @unique
+  customerId String?   @map("customer_id")
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name       String
+  contact    String
+  subject    String
+  body       String
+  status     String    @default("OPEN")
+  reply      String?
+  repliedAt  DateTime? @map("replied_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([status, createdAt])
+  @@map("support_tickets")
+}
+
+model Complaint {
+  id             String           @id @default(uuid())
+  reference      String           @unique
+  customerId     String           @map("customer_id")
+  customer       Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  category       String
+  description    String
+  documentId     String?          @map("document_id")
+  priority       String           @default("NORMAL")
+  status         String           @default("RECEIVED")
+  assignedToName String?          @map("assigned_to_name")
+  resolution     String?
+  dueAt          DateTime         @map("due_at")
+  closedAt       DateTime?        @map("closed_at")
+  reopenedCount  Int              @default(0) @map("reopened_count")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  events         ComplaintEvent[]
+
+  @@index([status, dueAt])
+  @@index([customerId])
+  @@map("complaints")
+}
+
+model ComplaintEvent {
+  id          String    @id @default(uuid())
+  complaintId String    @map("complaint_id")
+  complaint   Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  type        String
+  body        String
+  internal    Boolean   @default(false)
+  authorName  String    @map("author_name")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([complaintId, createdAt])
+  @@map("complaint_events")
+}
+
+model DataRequest {
+  id         String    @id @default(uuid())
+  reference  String    @unique
+  customerId String    @map("customer_id")
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type       String
+  detail     String
+  status     String    @default("RECEIVED")
+  response   String?
+  dueAt      DateTime  @map("due_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  closedAt   DateTime? @map("closed_at")
+
+  @@index([status])
+  @@map("data_requests")
+}
+
+// ───────────── Documents & notifications ─────────────
+
+model Document {
+  id           String              @id @default(uuid())
+  customerId   String              @map("customer_id")
+  customer     Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  category     String
+  filename     String
+  mime         String
+  size         Int
+  sha256       String
+  storageKey   String              @map("storage_key")
+  scanStatus   String              @map("scan_status")
+  reviewStatus String              @default("PENDING") @map("review_status")
+  generated    Boolean             @default(false)
+  createdAt    DateTime            @default(now()) @map("created_at")
+  accessLogs   DocumentAccessLog[]
+
+  @@index([customerId, category])
+  @@map("documents")
+}
+
+model DocumentAccessLog {
+  id         String   @id @default(uuid())
+  documentId String   @map("document_id")
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  userId     String   @map("user_id")
+  ip         String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([documentId])
+  @@map("document_access_logs")
+}
+
+model NotificationTemplate {
+  key       String   @id
+  name      String
+  category  String
+  subject   String
+  body      String
+  sms       String?
+  channels  String[]
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("notification_templates")
+}
+
+model Notification {
+  id          String    @id @default(uuid())
+  customerId  String    @map("customer_id")
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  templateKey String    @map("template_key")
+  channel     String
+  subject     String
+  body        String
+  status      String    @default("QUEUED")
+  provider    String?
+  providerRef String?   @map("provider_ref")
+  error       String?
+  attempts    Int       @default(0)
+  readAt      DateTime? @map("read_at")
+  sentAt      DateTime? @map("sent_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([customerId, channel, createdAt])
+  @@index([status])
+  @@map("notifications")
+}
+
+// ───────────── Platform ─────────────
+
+model ApprovalRequest {
+  id          String         @id @default(uuid())
+  reference   String         @unique
+  type        String
+  summary     String
+  payload     Json
+  reason      String
+  status      ApprovalStatus @default(PENDING)
+  makerId     String         @map("maker_id")
+  makerName   String         @map("maker_name")
+  checkerId   String?        @map("checker_id")
+  checkerName String?        @map("checker_name")
+  checkerNote String?        @map("checker_note")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  decidedAt   DateTime?      @map("decided_at")
+
+  @@index([status, type])
+  @@map("approval_requests")
+}
+
+/// Hash-chained and protected by a trigger that rejects UPDATE and DELETE.
+model AuditLog {
+  seq        BigInt   @id @default(autoincrement())
+  at         DateTime @default(now())
+  actorId    String?  @map("actor_id")
+  actorLabel String   @map("actor_label")
+  action     String
+  entity     String
+  entityId   String?  @map("entity_id")
+  detail     Json
+  ip         String?
+  prevHash   String   @map("prev_hash")
+  hash       String
+
+  @@index([entity, entityId])
+  @@index([actorId])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+model SecurityEvent {
+  id        String   @id @default(uuid())
+  type      String
+  userId    String?  @map("user_id")
+  subject   String?
+  ip        String?
+  detail    Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([type, createdAt])
+  @@map("security_events")
+}
+
+model IntegrationCall {
+  id          String   @id @default(uuid())
+  integration String
+  provider    String
+  operation   String
+  providerRef String?  @map("provider_ref")
+  ok          Boolean
+  errorKind   String?  @map("error_kind")
+  attempts    Int
+  durationMs  Int      @map("duration_ms")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([integration, createdAt])
+  @@map("integration_calls")
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
+}
+
+model PublicHoliday {
+  date DateTime @id @db.Date
+  name String
+
+  @@map("public_holidays")
+}
+
+model ReportExport {
+  id        String   @id @default(uuid())
+  reportKey String   @map("report_key")
+  format    String
+  filters   Json
+  rowCount  Int      @map("row_count")
+  userId    String   @map("user_id")
+  userName  String   @map("user_name")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("report_exports")
+}
+
+/// Durable queue consumed by the worker with FOR UPDATE SKIP LOCKED.
+model Job {
+  id        String    @id @default(uuid())
+  type      String
+  payload   Json
+  dedupeKey String?   @unique @map("dedupe_key")
+  status    String    @default("READY")
+  attempts  Int       @default(0)
+  runAt     DateTime  @default(now()) @map("run_at")
+  lockedAt  DateTime? @map("locked_at")
+  lastError String?   @map("last_error")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([status, runAt])
+  @@map("jobs")
+}
+
+/// Stand-in for the telecom/email carrier. Written only by mock providers, never in production.
+model SandboxMessage {
+  id          String   @id @default(uuid())
+  channel     String
+  destination String
+  subject     String?
+  body        String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("sandbox_messages")
+}
+
+/// State held by the mock payment and disbursement rails so they behave like a real, separate system.
+model SandboxTransaction {
+  ref        String   @id
+  kind       String
+  status     String
+  amountKobo BigInt   @map("amount_kobo")
+  meta       Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("sandbox_transactions")
+}

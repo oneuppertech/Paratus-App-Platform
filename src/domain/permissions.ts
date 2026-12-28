@@ -1,0 +1,73 @@
+export const PERMISSIONS = {
+  "dashboard.view": "View the management dashboard",
+  "customers.view": "View customer records (masked)",
+  "customers.reveal": "Reveal contact details",
+  "applications.view": "View loan applications",
+  "credit.review": "Recommend and request information",
+  "credit.decide": "Approve or decline within authority",
+  "compliance.view": "View compliance cases and screening",
+  "compliance.manage": "Work compliance cases",
+  "compliance.restrict": "Restrict an account or propose release",
+  "fraud.view": "View fraud alerts",
+  "fraud.manage": "Resolve fraud alerts",
+  "products.view": "View products and credit policy",
+  "products.propose": "Propose product changes",
+  "policy.propose": "Propose credit policy changes",
+  "loans.view": "View loans",
+  "disbursements.view": "View disbursements",
+  "disbursements.release": "Propose release or retry of disbursements",
+  "payments.view": "View repayments and reconciliation",
+  "payments.post": "Propose manual payments and reversals",
+  "collections.view": "View arrears",
+  "collections.manage": "Work collections cases",
+  "loans.modify": "Propose restructures and write-offs",
+  "complaints.view": "View complaints and support tickets",
+  "complaints.manage": "Handle complaints and support tickets",
+  "reports.view": "View reports",
+  "reports.export": "Export reports",
+  "audit.view": "View the audit trail",
+  "users.manage": "Manage staff accounts and roles",
+  "settings.view": "View settings and integrations",
+  "settings.manage": "Change settings and templates",
+  "approvals.credit": "Check product and policy changes",
+  "approvals.finance": "Check disbursements, payments, restructures and write-offs",
+  "approvals.compliance": "Check account releases",
+  "approvals.admin": "Check settings and delegation changes",
+} as const;
+export type Permission = keyof typeof PERMISSIONS;
+const all = Object.keys(PERMISSIONS) as Permission[];
+const views = all.filter((p) => p.endsWith(".view"));
+
+/** Starting role grants. Editable at /admin/roles; no role can both make and check the same request. */
+export const ROLES: Record<string, { name: string; permissions: Permission[] }> = {
+  SUPER_ADMIN: { name: "Super Administrator", permissions: all },
+  MANAGING_DIRECTOR: { name: "Managing Director", permissions: [...views, "reports.export", "credit.decide", "approvals.credit", "approvals.finance", "approvals.admin"] },
+  CHIEF_COMPLIANCE_OFFICER: { name: "Chief Compliance Officer", permissions: ["dashboard.view", "customers.view", "customers.reveal", "applications.view", "compliance.view", "compliance.manage", "compliance.restrict", "fraud.view", "fraud.manage", "complaints.view", "reports.view", "reports.export", "audit.view", "approvals.compliance"] },
+  COMPLIANCE_OFFICER: { name: "Compliance Officer", permissions: ["dashboard.view", "customers.view", "customers.reveal", "applications.view", "compliance.view", "compliance.manage", "compliance.restrict", "fraud.view", "reports.view"] },
+  CREDIT_RISK_MANAGER: { name: "Credit Risk Manager", permissions: ["dashboard.view", "customers.view", "applications.view", "credit.review", "credit.decide", "products.view", "policy.propose", "products.propose", "loans.view", "collections.view", "reports.view", "reports.export", "approvals.credit"] },
+  CREDIT_ANALYST: { name: "Credit Analyst", permissions: ["customers.view", "applications.view", "credit.review", "products.view", "loans.view"] },
+  UNDERWRITER: { name: "Underwriter", permissions: ["customers.view", "applications.view", "credit.review", "credit.decide", "products.view", "loans.view"] },
+  OPERATIONS_MANAGER: { name: "Operations Manager", permissions: ["dashboard.view", "customers.view", "customers.reveal", "applications.view", "products.view", "products.propose", "loans.view", "disbursements.view", "payments.view", "complaints.view", "complaints.manage", "reports.view", "reports.export", "approvals.finance"] },
+  FINANCE_OFFICER: { name: "Finance Officer", permissions: ["dashboard.view", "loans.view", "disbursements.view", "payments.view", "payments.post", "reports.view", "reports.export"] },
+  DISBURSEMENT_OFFICER: { name: "Disbursement Officer", permissions: ["applications.view", "loans.view", "disbursements.view", "disbursements.release"] },
+  COLLECTIONS_OFFICER: { name: "Collections Officer", permissions: ["customers.view", "customers.reveal", "loans.view", "payments.view", "collections.view", "collections.manage", "loans.modify"] },
+  CUSTOMER_SUPPORT: { name: "Customer Support Officer", permissions: ["customers.view", "applications.view", "loans.view", "complaints.view", "complaints.manage"] },
+  FRAUD_ANALYST: { name: "Fraud Analyst", permissions: ["customers.view", "applications.view", "fraud.view", "fraud.manage", "compliance.view"] },
+  INTERNAL_AUDITOR: { name: "Internal Auditor", permissions: [...views, "reports.export"] },
+  IT_ADMINISTRATOR: { name: "IT Administrator", permissions: ["users.manage", "settings.view", "settings.manage", "audit.view"] },
+  READ_ONLY: { name: "Read-only Management User", permissions: ["dashboard.view", "loans.view", "applications.view", "reports.view", "products.view"] },
+};
+
+export const APPROVAL_TYPES = {
+  PRODUCT_CHANGE: { label: "Product change", checker: "approvals.credit" },
+  POLICY_CHANGE: { label: "Credit policy change", checker: "approvals.credit" },
+  DISBURSEMENT_RELEASE: { label: "Disbursement release", checker: "approvals.finance" },
+  MANUAL_PAYMENT: { label: "Manual payment posting", checker: "approvals.finance" },
+  PAYMENT_REVERSAL: { label: "Payment reversal", checker: "approvals.finance" },
+  RESTRUCTURE: { label: "Loan restructure", checker: "approvals.finance" },
+  WRITE_OFF: { label: "Write-off", checker: "approvals.finance" },
+  ACCOUNT_RELEASE: { label: "Account release", checker: "approvals.compliance" },
+  SETTING_CHANGE: { label: "Setting change", checker: "approvals.admin" },
+  AUTHORITY_CHANGE: { label: "Approval authority change", checker: "approvals.admin" },
+} as const satisfies Record<string, { label: string; checker: Permission }>;
+export type ApprovalType = keyof typeof APPROVAL_TYPES;
